@@ -1,0 +1,268 @@
+import http.server, socketserver, hashlib, hmac, secrets, json, subprocess, platform, urllib.request, ipaddress, sqlite3, threading, re, time
+from urllib.parse import urlparse
+
+HOST, PORT = "0.0.0.0", 8765
+DB_FILE = "mim_chat.db"
+CHAT_SESSIONS = {}
+SALT = bytes.fromhex("9f758929d2aad71477959114a8b19cdc")
+PW_HASH = bytes.fromhex("1fa4f46d786c5b6f218870691d0f73f2968be7acb63e98238a478ff9be12116c")
+DISCORD = "https://discord.gg/k9CZe9m5s"
+VPN_PROFILES = {
+    "Saudi Arabia": "MIM-Saudi",
+    "United Arab Emirates": "MIM-UAE",
+    "Germany": "MIM-Germany",
+    "Netherlands": "MIM-Netherlands",
+    "Switzerland": "MIM-Switzerland",
+    "France": "MIM-France",
+    "United Kingdom": "MIM-UK",
+    "Sweden": "MIM-Sweden",
+}
+sessions = set()
+
+PAGE = r"""<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Mim VIP | Social Media Hub</title>
+<style>
+:root{--bg:#080711;--panel:rgba(22,16,39,.82);--panel2:rgba(35,22,58,.78);--line:#7650a6;--purple:#9b4dff;--purple2:#6d25d9;--text:#f8f4ff;--muted:#b9a9d1;--green:#37df86}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;color:var(--text);font-family:Tahoma,Arial,sans-serif;background:radial-gradient(ellipse at 50% -10%,#4b2478 0,transparent 42%),radial-gradient(ellipse at 95% 65%,#32135b 0,transparent 28%),linear-gradient(135deg,#090711,#100b20 55%,#090711);background-attachment:fixed}
+button,input{font:inherit}button{cursor:pointer}.topbar{height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 3vw;border-bottom:1px solid #ffffff18;background:#090711d9;backdrop-filter:blur(20px);position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:center;gap:12px;font-size:29px;font-weight:900;letter-spacing:-1px;direction:ltr}.crown{font-size:34px;color:#b56aff;text-shadow:0 0 20px #a64aff}.brand span{color:#a85cff}
+.topnav{display:flex;gap:8px;align-items:center;background:#100d1c;border:1px solid #ffffff16;padding:5px;border-radius:30px}.topnav button{border:0;background:transparent;color:#e8ddf8;padding:11px 18px;border-radius:24px}.topnav button.active{background:linear-gradient(135deg,#ad5cff,#6821cf);box-shadow:0 0 24px #8e3eff77}.online{border:1px solid #ffffff20;border-radius:30px;padding:10px 17px;color:#8ff0b5;white-space:nowrap;direction:ltr}.online .elapsed{color:#d8c7ee;margin-left:8px;font-variant-numeric:tabular-nums}.dot{display:inline-block;width:9px;height:9px;background:var(--green);border-radius:50%;margin-left:8px;box-shadow:0 0 12px var(--green)}
+.layout{display:grid;grid-template-columns:245px minmax(0,1fr);max-width:1700px;margin:auto;min-height:calc(100vh - 76px)}aside{padding:24px 18px;border-left:1px solid #a66bff35;background:#090711a8;display:flex;flex-direction:column;gap:22px}.profile{border:1px solid #ffffff1c;border-radius:20px;padding:22px 12px;text-align:center;background:linear-gradient(150deg,#211333aa,#100d1b99)}.avatar{width:76px;height:76px;border-radius:50%;border:1px solid #a76aff;display:grid;place-items:center;font-size:39px;color:#bd79ff;margin:0 auto 12px;box-shadow:0 0 25px #963dff44}.profile strong{font-size:19px}.profile small{display:block;color:var(--muted);margin-top:6px}
+.side-nav{display:grid;gap:8px}.side-nav button{border:1px solid transparent;background:transparent;color:#e7def2;text-align:right;padding:14px 16px;border-radius:13px;font-size:16px}.side-nav button:hover,.side-nav button.active{background:linear-gradient(100deg,#6d29b988,#a04dff44);border-color:#a56aff55}
+.promo{margin-top:auto;min-height:185px;border:1px solid #a76aff55;border-radius:20px;padding:20px 14px;text-align:center;background:radial-gradient(ellipse at bottom,#6225a855,transparent 65%),#1a102a}.bolt{font-size:35px}.promo b{display:block;margin:12px 0}.promo small{color:var(--muted)}
+main{padding:35px clamp(18px,3vw,48px);min-width:0}.hero{text-align:center;padding:18px 0 12px;position:relative}.hero h1{font-size:clamp(54px,7vw,94px);line-height:1;margin:10px 0 8px;letter-spacing:-4px;text-shadow:0 0 35px #a044ff77;direction:ltr}.hero h1 span{color:#a24dff}.hero .crown{font-size:40px}.tag{letter-spacing:7px;color:#d7c5f3;font-size:13px;direction:ltr}
+.search-wrap{max-width:820px;margin:25px auto 24px;display:flex;align-items:center;gap:12px;padding:7px 9px 7px 17px;border:1px solid #a875df88;border-radius:40px;background:#171025d9;box-shadow:0 0 28px #8539d833,inset 0 1px #ffffff18}.search-icon{font-size:23px;color:#e8d9ff}.search-wrap input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:white;padding:12px 5px}.search-wrap input::placeholder{color:#a99ab9}.search-wrap button{border:0;border-radius:30px;background:linear-gradient(135deg,#ae59ff,#6721d1);color:white;padding:13px 25px;font-weight:bold;box-shadow:0 0 20px #8c36ff66}
+.section-title{display:flex;align-items:center;justify-content:space-between;max-width:1000px;margin:0 auto 12px;color:#e9def8}.section-title small{color:var(--muted)}
+.apps{max-width:1000px;margin:0 auto 26px;display:grid;grid-template-columns:repeat(8,minmax(70px,1fr));gap:10px}.app{border:1px solid transparent;background:transparent;color:white;padding:9px 4px;border-radius:17px;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;transition:.2s}.app:hover,.app.selected{background:#ffffff0b;border-color:#a65cff77;transform:translateY(-3px);box-shadow:0 8px 25px #8e3bff22}.app-icon{width:66px;height:66px;border-radius:19px;display:grid;place-items:center;background:#090811;border:1px solid #ffffff20;box-shadow:0 7px 18px #0008}.app-icon img{width:45px;height:45px;object-fit:contain}.app strong{font-size:13px;font-weight:600;direction:ltr}
+.viewer{max-width:1300px;margin:18px auto 0;border:1px solid #a875df88;border-radius:22px;overflow:hidden;background:#100d1d;box-shadow:0 18px 55px #0008,0 0 25px #8939df22}.viewer-head{height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;background:linear-gradient(90deg,#26143c,#171024);border-bottom:1px solid #ffffff1a}.viewer-app{display:flex;align-items:center;gap:12px;font-size:18px;font-weight:bold;direction:ltr}.viewer-app img{width:40px;height:40px;object-fit:contain}.viewer-status{font-size:12px;color:#71e9a1;font-weight:normal;direction:rtl}.viewer-actions{display:flex;gap:9px}.viewer-actions button{width:37px;height:37px;border:1px solid #ffffff20;border-radius:11px;background:#ffffff0b;color:white;font-size:18px}.viewer-body{position:relative;min-height:520px;background:#08070d}.viewer-body iframe{display:block;width:100%;height:min(70vh,760px);min-height:520px;border:0;background:#08070d}.viewer-placeholder{min-height:520px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:35px;background:radial-gradient(ellipse at center,#28143d,#09070f 70%)}.viewer-placeholder .big{font-size:55px;margin-bottom:12px}.viewer-placeholder h2{margin:0 0 10px}.viewer-placeholder p{max-width:620px;color:var(--muted);line-height:1.9}.viewer-placeholder a{color:white;text-decoration:none;background:linear-gradient(135deg,#a953ff,#6723ce);padding:12px 23px;border-radius:12px;margin-top:12px}.viewer-placeholder button{margin-top:14px}
+.page{display:none}.page.active{display:block}.card{max-width:1050px;margin:20px auto;padding:25px;border:1px solid #ffffff20;border-radius:20px;background:var(--panel)}.card h2{margin-top:0}.muted,.note{color:var(--muted);line-height:1.9}.info-row{display:flex;justify-content:space-between;gap:14px;padding:14px 0;border-bottom:1px solid #ffffff16}.info-row a{color:#d6b5ff}.primary{border:0;background:linear-gradient(135deg,#ae59ff,#6721d1);color:white;padding:12px 20px;border-radius:12px;font-weight:bold}.secondary{border:1px solid #72528f;background:#211630;color:white;padding:11px 18px;border-radius:12px}select,input.field{width:100%;padding:13px;border-radius:11px;border:1px solid #65527e;background:#100d1a;color:white;margin:10px 0}.status{color:#9bf0b7}.warning{color:#ffd48a}#login{max-width:560px;margin:85px auto;padding:34px;text-align:center;border:1px solid #a875df77;border-radius:22px;background:var(--panel)}#login h1{margin:15px 0}#login form{display:flex;gap:10px}#login input{flex:1;min-width:0}.password-wrap{display:flex;flex:1;min-width:0;position:relative}.password-wrap input{padding-left:48px}.eye-btn{position:absolute;left:8px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#d7baff;font-size:20px;padding:5px}#login .brand{justify-content:center}.error{color:#ff9daa;min-height:24px}.hide{display:none!important}.menu-backdrop{position:fixed;inset:0;z-index:1000;background:#05030bd9;display:flex;align-items:center;justify-content:center;padding:18px}.menu-box{width:min(390px,100%);background:#191128;border:1px solid #a875df;border-radius:18px;padding:22px;box-shadow:0 20px 70px #000b}.menu-box h3{margin:0 0 15px}.menu-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}.menu-actions button{border:1px solid #76549a;background:#28183b;color:#fff;border-radius:11px;padding:12px}.menu-actions button:hover{background:#63319a}.game-soon{padding:26px;text-align:center;border:1px solid #a875df77;border-radius:18px;background:radial-gradient(ellipse at center,#49206b,#171025 70%);margin:18px 0}.game-soon strong{display:block;font-size:28px;color:#d5a5ff;margin-bottom:8px}.pw-reveal{display:flex;align-items:center;gap:10px}.pw-reveal input{max-width:250px}.pw-reveal button{white-space:nowrap}footer{text-align:center;color:#a99ab9;padding:30px;font-size:13px}
+@media(max-width:1050px){.apps{grid-template-columns:repeat(4,1fr)}.layout{grid-template-columns:205px 1fr}aside{padding:18px 12px}.topbar{padding:0 18px}}
+@media(max-width:720px){.topbar{height:auto;min-height:70px;flex-wrap:wrap;padding:12px 15px;gap:12px}.topnav{order:3;width:100%;overflow:auto}.topnav button{white-space:nowrap;padding:9px 12px}.online{font-size:12px}.layout{display:block}aside{display:none}main{padding:20px 12px}.hero h1{font-size:57px}.apps{grid-template-columns:repeat(4,1fr);gap:4px}.app-icon{width:57px;height:57px}.app-icon img{width:38px;height:38px}.viewer-head{padding:0 12px}.viewer-body iframe{min-height:420px;height:65vh}.viewer-placeholder{min-height:420px}#login form{display:block}}
+</style>
+</head>
+<body>
+
+<div id="privacyNotice" style="position:fixed;inset:0;z-index:9999;background:#05040bdc;backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:18px">
+ <div style="width:min(520px,100%);background:#171025;border:1px solid #a875df;border-radius:20px;padding:26px;color:#fff;box-shadow:0 20px 70px #000b;text-align:right">
+  <h2 style="margin:0 0 12px">تنبيه الخصوصية</h2>
+  <p style="color:#c9bdd9;line-height:1.9;margin:0 0 12px">Mim VIP يستخدم حسابك لإدارة تسجيل الدخول. لا تشارك معلوماتك الشخصية مع الآخرين.</p>
+  <p style="color:#ffd48a;line-height:1.8;font-size:13px;margin:0 0 18px">يمكنك متابعة الموقع سواء وافقت أو رفضت.</p>
+  <div style="display:flex;gap:10px;flex-wrap:wrap">
+   <button id="acceptPrivacy" type="button" style="border:0;border-radius:11px;padding:12px 18px;background:linear-gradient(135deg,#ae59ff,#6721d1);color:white;font-weight:bold">موافق، اعرض بيانات الاتصال</button>
+   <button id="declinePrivacy" type="button" style="border:1px solid #72528f;border-radius:11px;padding:12px 18px;background:#211630;color:white">لا أوافق</button>
+  </div>
+  <div id="visitorInfo" style="display:none;margin-top:18px;padding:13px;border-radius:12px;background:#0e0b18;border:1px solid #ffffff20;line-height:2"></div>
+ </div>
+</div>
+
+<div id="login" class="glass hide">
+ <div class="brand" style="justify-content:center"><span class="crown">♛</span> Mim <span>VIP</span></div>
+ <h1 id="authTitle">إنشاء حساب</h1><p class="muted">أنشئ حسابك وابدأ استخدام Mim VIP.</p>
+ <form id="loginForm" style="display:grid;gap:8px"><input class="field" id="authUser" placeholder="اسم المستخدم (حرفان على الأقل)" minlength="2" maxlength="20" autocomplete="username" required><input class="field" id="authName" placeholder="اسم العرض" maxlength="30"><div class="password-wrap"><input class="field" id="pw" type="password" placeholder="كلمة المرور (8 أحرف على الأقل)" required autocomplete="new-password"><button class="eye-btn" id="togglePw" type="button">◉</button></div><button class="primary" id="authSubmit">إنشاء الحساب</button></form>
+ <button class="secondary" id="authSwitch" type="button" style="margin-top:12px">لديك حساب؟ تسجيل الدخول</button><div id="err" class="error"></div>
+</div>
+<div id="dashboard" class="hide">
+ <header class="topbar">
+  <div class="brand"><span class="crown">♛</span> Mim <span>VIP</span></div>
+  <nav class="topnav">
+   <button class="active" data-page="home">⌂ الرئيسية</button><button data-page="appsPage">▦ التطبيقات</button><button data-page="games">🎮 الألعاب</button><button data-page="about">ⓘ حول Mim VIP</button><button data-page="contact">➤ التواصل</button>
+  </nav>
+  <div class="online"><i class="dot"></i><span>متصل</span><span class="elapsed" id="elapsed">00:00:00</span></div>
+ </header>
+ <div class="layout">
+  <aside>
+   <div class="profile"><div class="avatar">♛</div><strong>Mim VIP</strong><small>منورين موقع Mim</small></div>
+   <nav class="side-nav">
+    <button class="active" data-page="home">⌂　الرئيسية</button><button data-page="appsPage">▦　التطبيقات</button><button data-page="favorites">☆　المفضلة</button><button data-page="games">🎮　الألعاب</button><button data-page="settings">⚙　الإعدادات</button><button data-page="about">ⓘ　حول الموقع</button>
+   </nav>
+   <div class="promo"><div class="bolt">⚡</div><b>تجربة أسرع وأكثر سلاسة</b><small>مع Mim VIP</small></div>
+  </aside>
+  <main>
+   <section id="home" class="page active">
+    <div class="hero"><div class="crown">♛</div><h1>Mim <span>VIP</span></h1><div class="tag" style="letter-spacing:1px;font-size:16px">منورين موقع Mim</div></div>
+    <div class="search-wrap"><span class="search-icon">⌕</span><input id="socialSearch" type="search" placeholder="ابحث عن تطبيق أو منصة اجتماعية..."><button id="searchBtn">بحث　➜</button></div>
+    <div class="section-title"><strong>منصات التواصل الاجتماعي</strong><small>اختر منصة لفتحها داخل Mim VIP</small></div>
+    <div class="apps" id="appGrid"></div>
+    <div class="viewer" id="viewer">
+     <div class="viewer-head"><div class="viewer-app"><img id="viewerIcon" src="https://cdn.simpleicons.org/instagram/E4405F" alt=""><span id="viewerName">Instagram</span><span class="viewer-status">● جاهز للتشغيل</span></div><div class="viewer-actions"><button id="openTab" title="فتح الموقع الرسمي">↗</button><button id="reloadApp" title="تحديث">⟳</button><button id="closeApp" title="إغلاق">×</button></div></div>
+     <div class="viewer-body" id="viewerBody"><div class="viewer-placeholder"><div class="big">◎</div><h2>مرحباً بك في Mim VIP</h2><p>اختر منصة من الأعلى لفتحها من خلال مشغل Mim VIP. ستبقى هذه الصفحة مفتوحة أثناء تشغيل المنصة الرسمية في تبويب مستقل.</p></div></div>
+    </div>
+   </section>
+   <section id="appsPage" class="page">
+    <div class="hero"><h1 style="font-size:58px">التطبيقات</h1><div class="tag">SOCIAL APPS</div></div>
+    <div class="search-wrap"><span class="search-icon">⌕</span><input id="appSearch" type="search" placeholder="ابحث بين تطبيقات التواصل..."></div>
+    <div class="apps" id="appGrid2"></div>
+    <div class="card"><p class="note">اختر أي تطبيق لفتحه من خلال Mim VIP. تفتح المنصات الرسمية في تبويب مستقل حتى تعمل وظائف تسجيل الدخول بشكل صحيح.</p></div>
+   </section>
+   <section id="favorites" class="page"><div class="card"><h2>المفضلة</h2><p class="muted">تطبيقاتك المفضلة تظهر هنا.</p><div class="apps" id="favoritesGrid"></div></div></section>
+   <section id="settings" class="page"><div class="card"><h2>الإعدادات والاتصال الآمن</h2><p class="muted">يمكنك استخدام تطبيق VPN رسمي على Windows لحماية اتصال جهازك. اخترت لك صفحة التحميل الرسمية لـ Proton VPN.</p><a class="primary" style="display:inline-block;text-decoration:none" href="https://protonvpn.com/download-windows" target="_blank" rel="noopener noreferrer">تنزيل Proton VPN الرسمي لويندوز ↗</a><p class="note">بعد تنزيل التطبيق، ثبّته وسجّل الدخول واتصل من داخل تطبيقه. الاتصال يتم على مستوى الجهاز، وليس من خلال Mim VIP. لا تدخل بيانات VPN في موقعك.</p><p class="note warning">لا يوجد عنوان IP وهمي حقيقي؛ خدمة VPN فعلية هي التي تغيّر عنوان الخروج.</p></div></section>
+   <section id="about" class="page"><div class="card"><h2>حول Mim VIP</h2><div class="info-row"><span>اسم الموقع</span><strong>Mim VIP</strong></div><div class="info-row"><span>صانع الموقع</span><strong>Mim VIP</strong></div><div class="info-row"><span>حساب صانع الموقع</span><a href="https://www.tiktok.com/@_38ie?is_from_webapp=1&sender_device=pc" target="_blank" rel="noopener noreferrer">TikTok @_38ie</a></div><div class="info-row"><span>اسم الكمبيوتر</span><strong id="pcname">جارٍ التحميل...</strong></div><p class="note">Mim VIP مشغل وروابط موحدة للمنصات الرسمية. بعض الخدمات تمنع تضمين التطبيق الكامل داخل مواقع أخرى؛ لذلك تفتح في تبويب مستقل مع بقاء Mim VIP مفتوحاً.</p></div></section>
+   <section id="contact" class="page"><div class="card"><h2>التواصل</h2><p class="muted">حساب صانع الموقع وسيرفر Discord.</p><p><a class="primary" style="display:inline-block;text-decoration:none" href="https://www.tiktok.com/@_38ie?is_from_webapp=1&sender_device=pc" target="_blank" rel="noopener noreferrer">TikTok @_38ie</a></p><p><a class="secondary" style="display:inline-block;text-decoration:none" href="https://discord.gg/k9CZe9m5s" target="_blank" rel="noopener noreferrer">دخول سيرفر Discord</a></p></div></section>
+   <section id="games" class="page"><div class="hero"><h1 style="font-size:58px">الألعاب</h1><div class="tag" style="letter-spacing:1px">منطقة الألعاب في Mim VIP</div></div><div class="game-soon"><strong>قريباً..</strong><span>نعمل على إضافة قسم الألعاب إلى Mim VIP</span></div><div class="card"><h2>Roblox</h2><p class="muted">يمكن فتح موقع Roblox الرسمي من هنا. تشغيل الألعاب نفسها يحتاج تطبيق Roblox الرسمي على الجهاز؛ لا يمكن ضمان تشغيل عميل اللعبة داخل صفحة ويب مدمجة.</p><a class="primary" style="display:inline-block;text-decoration:none" href="https://www.roblox.com/" target="_blank" rel="noopener noreferrer">فتح Roblox الرسمي ↗</a></div></section>
+   <footer>أهلا بك في Mim VIP</footer>
+  </main>
+ </div>
+</div>
+<script>
+
+const privacyNotice=document.getElementById('privacyNotice');
+async function finishPrivacy(consented){
+ if(consented){
+  const box=document.getElementById('visitorInfo');
+  box.style.display='block';box.textContent='تم تسجيل موافقتك. جارٍ تجهيز الصفحة...';
+  try{
+   const r=await fetch('/visitor-info',{cache:'no-store'});
+   if(r.ok){const j=await r.json();box.textContent='عنوان IP: '+(j.ip||'غير متاح')+' — الدولة: '+(j.country||'غير محددة');}
+  }catch(e){box.textContent='تعذر تحديد بيانات الاتصال حالياً.'}
+  setTimeout(()=>{privacyNotice.style.display='none';document.getElementById('login').classList.remove('hide');},900);
+ }else{
+  privacyNotice.style.display='none';
+  document.getElementById('login').classList.remove('hide');
+ }
+}
+document.getElementById('acceptPrivacy').onclick=()=>finishPrivacy(true);
+document.getElementById('declinePrivacy').onclick=()=>finishPrivacy(false);
+
+
+const apps=[
+ {id:'instagram',name:'Instagram',url:'https://www.instagram.com/',color:'E4405F'},
+ {id:'tiktok',name:'TikTok',url:'https://www.tiktok.com/',color:'FFFFFF'},
+ {id:'snapchat',name:'Snapchat',url:'https://www.snapchat.com/',color:'FFFC00'},
+ {id:'discord',name:'Discord',url:'https://discord.com/app',color:'5865F2'},
+ {id:'youtube',name:'YouTube',url:'https://www.youtube.com/',color:'FF0033'},
+ {id:'telegram',name:'Telegram',url:'https://web.telegram.org/',color:'26A5E4'},
+ {id:'x',name:'X',url:'https://x.com/',color:'FFFFFF'},
+ {id:'reddit',name:'Reddit',url:'https://www.reddit.com/',color:'FF4500'}
+];
+let currentApp=null;
+const icon=a=>`https://cdn.simpleicons.org/${a.id}/${a.color}`;
+let favoriteIds=JSON.parse(localStorage.getItem('mimFavorites')||'[]');
+function renderGrid(target,items){
+ const el=document.getElementById(target);if(!el)return;el.innerHTML='';
+ items.forEach(a=>{
+  const b=document.createElement('button');b.className='app';b.type='button';
+  b.innerHTML=`<span class="app-icon"><img src="${icon(a)}" alt=""></span><strong>${a.name}</strong>`;
+  b.onclick=()=>showAppMenu(a);el.appendChild(b)
+ })
+}
+function showAppMenu(a){
+ const old=document.getElementById('appMenu');if(old)old.remove();
+ const back=document.createElement('div');back.id='appMenu';back.className='menu-backdrop';
+ back.innerHTML=`<div class="menu-box" role="dialog" aria-modal="true"><h3>${a.name}</h3><div class="menu-actions"><button data-action="open">فتح</button><button data-action="favorite">${favoriteIds.includes(a.id)?'إزالة من المفضلة':'إضافة للمفضلة'}</button><button data-action="outside">فتح خارج الموقع</button><button data-action="inside">فتح داخل الموقع</button></div><button class="secondary" style="width:100%;margin-top:12px" data-action="close">إلغاء</button></div>`;
+ back.addEventListener('click',e=>{if(e.target===back)back.remove()});
+ back.querySelectorAll('[data-action]').forEach(btn=>btn.onclick=()=>{
+  const act=btn.dataset.action;back.remove();
+  if(act==='favorite'){favoriteIds=favoriteIds.includes(a.id)?favoriteIds.filter(x=>x!==a.id):[...favoriteIds,a.id];localStorage.setItem('mimFavorites',JSON.stringify(favoriteIds));renderGrid('favoritesGrid',apps.filter(x=>favoriteIds.includes(x.id)));return}
+  if(act==='inside'){launchInside(a);return}
+  if(act==='outside'||act==='open'){window.open(a.url,'_blank','noopener,noreferrer');return}
+ });
+ document.body.appendChild(back);
+}
+function launchInside(a){
+ currentApp=a;document.getElementById('viewerName').textContent=a.name;document.getElementById('viewerIcon').src=icon(a);
+ const body=document.getElementById('viewerBody');
+ body.innerHTML=`<iframe title="${a.name}" src="${a.url}" loading="eager" referrerpolicy="strict-origin-when-cross-origin" allow="clipboard-read; clipboard-write; fullscreen; autoplay; encrypted-media; picture-in-picture" style="display:block;width:100%;height:min(70vh,760px);min-height:520px;border:0;background:#fff"></iframe><div class="note" style="padding:10px 16px;text-align:center">إذا رفضت المنصة العرض داخل الموقع، استخدم زر فتح خارج الموقع.</div>`;
+ document.getElementById('openTab').onclick=()=>window.open(a.url,'_blank','noopener,noreferrer');
+ document.getElementById('reloadApp').onclick=()=>launchInside(a);
+ document.getElementById('viewer').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function closeApp(){currentApp=null;document.getElementById('viewerName').textContent='Mim VIP';document.getElementById('viewerBody').innerHTML='<div class="viewer-placeholder"><div class="big">♛</div><h2>تم إغلاق التطبيق</h2><p>اختر منصة أخرى من القائمة.</p></div>'}
+document.getElementById('closeApp').onclick=closeApp;
+renderGrid('favoritesGrid',apps.filter(x=>favoriteIds.includes(x.id)));
+function filterApps(q,target){const list=apps.filter(a=>a.name.toLowerCase().includes(q.trim().toLowerCase()));renderGrid(target,list)}
+document.getElementById('socialSearch').addEventListener('input',e=>filterApps(e.target.value,'appGrid'));
+document.getElementById('appSearch').addEventListener('input',e=>filterApps(e.target.value,'appGrid2'));
+function runWebSearch(){const q=document.getElementById('socialSearch').value.trim();if(!q)return;window.open('https://www.google.com/search?q='+encodeURIComponent(q),'_blank','noopener,noreferrer')}
+document.getElementById('searchBtn').onclick=runWebSearch;
+document.getElementById('socialSearch').addEventListener('keydown',e=>{if(e.key==='Enter')runWebSearch()});
+document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===b.dataset.page));document.querySelectorAll('[data-page]').forEach(x=>x.classList.toggle('active',x.dataset.page===b.dataset.page));if(b.dataset.page==='appsPage')renderGrid('appGrid2',apps);if(b.dataset.page==='favorites')renderGrid('favoritesGrid',apps.filter(x=>favoriteIds.includes(x.id)))}));
+renderGrid('appGrid',apps);renderGrid('appGrid2',apps);
+async function loadInfo(){try{const r=await fetch('/info');const j=await r.json();document.getElementById('pcname').textContent=j.computer||'غير متاح'}catch(e){document.getElementById('pcname').textContent='غير متاح'}}
+document.getElementById('togglePw').onclick=()=>{const p=document.getElementById('pw');p.type=p.type==='password'?'text':'password';document.getElementById('togglePw').textContent=p.type==='password'?'◉':'◎'};
+let sessionStarted=null,elapsedTimer=null;
+function updateElapsed(){if(!sessionStarted)return;const sec=Math.floor((Date.now()-sessionStarted)/1000);const h=String(Math.floor(sec/3600)).padStart(2,'0'),m=String(Math.floor(sec%3600/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0');const el=document.getElementById('elapsed');if(el)el.textContent=`${h}:${m}:${s}`}
+window.addEventListener('pagehide',()=>{if(elapsedTimer)clearInterval(elapsedTimer)});
+// Account and chat handlers are initialized below.
+
+
+
+
+
+
+let authMode='register',currentUser=null;
+const $=id=>document.getElementById(id);
+function setAuthMode(mode){authMode=mode;$('authTitle').textContent=mode==='register'?'إنشاء حساب':'تسجيل الدخول';$('authSubmit').textContent=mode==='register'?'إنشاء الحساب':'دخول';$('authSwitch').textContent=mode==='register'?'لديك حساب؟ تسجيل الدخول':'ليس لديك حساب؟ إنشاء حساب';$('authName').style.display=mode==='register'?'block':'none';$('pw').autocomplete=mode==='register'?'new-password':'current-password';$('pw').placeholder=mode==='register'?'كلمة المرور (8 أحرف على الأقل)':'كلمة المرور';$('err').textContent=''}
+$('authSwitch').onclick=()=>setAuthMode(authMode==='register'?'login':'register');
+$('loginForm').onsubmit=async e=>{e.preventDefault();$('err').textContent='جارٍ التحقق...';let payload={username:$('authUser').value.trim(),password:$('pw').value,display_name:$('authName').value.trim()};try{let r=await fetch(authMode==='register'?'/register':'/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});let j=await r.json();if(!r.ok)throw Error(j.error||'تعذر تسجيل الدخول');await enterDashboard(j.user)}catch(err){$('err').textContent=err.message}};
+async function api(path,opts={}){let r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}}),j=await r.json();if(!r.ok)throw Error(j.error||'حدث خطأ');return j}
+async function enterDashboard(u){currentUser=u;$('login').classList.add('hide');$('dashboard').classList.remove('hide');document.querySelector('.profile strong').textContent='@'+u.username;document.querySelector('.profile small').textContent=u.display_name||'مرحباً بك';sessionStarted=Date.now();updateElapsed();if(elapsedTimer)clearInterval(elapsedTimer);elapsedTimer=setInterval(updateElapsed,1000)}
+
+</script>
+</body></html>"""
+
+def db():
+    con=sqlite3.connect(DB_FILE,timeout=15);con.row_factory=sqlite3.Row;con.execute("PRAGMA foreign_keys=ON");return con
+
+def init_db():
+    with db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT UNIQUE COLLATE NOCASE,display_name TEXT NOT NULL,salt BLOB NOT NULL,password_hash BLOB NOT NULL,created_at INTEGER NOT NULL)")
+        con.execute("DROP TABLE IF EXISTS messages")
+
+def password_hash(password,salt):return hashlib.pbkdf2_hmac("sha256",password.encode(),salt,250000)
+def token_of(h):
+    for x in h.headers.get("Cookie","").split(";"):
+        if x.strip().startswith("mimchat="):return x.strip().split("=",1)[1]
+    return ""
+def current_user(h):
+    uid=CHAT_SESSIONS.get(token_of(h))
+    if not uid:return None
+    with db() as con:r=con.execute("SELECT id,username,display_name FROM users WHERE id=?",(uid,)).fetchone()
+    return dict(r) if r else None
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def sendj(self,obj,code=200,headers=None):
+        b=json.dumps(obj,ensure_ascii=False).encode();self.send_response(code);self.send_header("Content-Type","application/json; charset=utf-8");self.send_header("Content-Length",str(len(b)));self.send_header("Cache-Control","no-store")
+        for k,v in (headers or {}).items():self.send_header(k,v)
+        self.end_headers();self.wfile.write(b)
+    def readbody(self):
+        n=min(int(self.headers.get("Content-Length","0")),10000)
+        try:return json.loads(self.rfile.read(n) or b"{}")
+        except:return {}
+    def needuser(self):
+        u=current_user(self)
+        if not u:self.sendj({"error":"سجّل الدخول أولاً."},401)
+        return u
+    def do_GET(self):
+        p=urlparse(self.path)
+        if p.path=="/":
+            b=PAGE.encode();self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Content-Length",str(len(b)));self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(b);return
+        if p.path=="/auth":self.sendj({"ok":bool(current_user(self))});return
+        self.send_error(404)
+    def do_POST(self):
+        p=urlparse(self.path).path;d=self.readbody()
+        if p=="/register":
+            username=str(d.get('username','')).strip().lower();display=str(d.get('display_name') or username).strip()[:30];pw=str(d.get('password',''))
+            if not re.fullmatch(r'[a-z0-9_.]{2,20}',username):self.sendj({"error":"اليوزر من حرفين إلى 20، ويقبل الحروف الإنجليزية والأرقام و_ والنقطة."},400);return
+            if len(pw)<8:self.sendj({"error":"كلمة المرور يجب ألا تقل عن 8 أحرف."},400);return
+            salt=secrets.token_bytes(16)
+            try:
+                with db() as con:uid=con.execute("INSERT INTO users(username,display_name,salt,password_hash,created_at) VALUES(?,?,?,?,?)",(username,display or username,salt,password_hash(pw,salt),int(time.time()))).lastrowid
+            except sqlite3.IntegrityError:self.sendj({"error":"اسم المستخدم مستخدم بالفعل."},409);return
+            token=secrets.token_urlsafe(32);CHAT_SESSIONS[token]=uid;self.sendj({"user":{"id":uid,"username":username,"display_name":display}},headers={"Set-Cookie":f"mimchat={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"});return
+        if p=="/login":
+            username=str(d.get('username','')).strip().lower();pw=str(d.get('password',''))
+            with db() as con:r=con.execute("SELECT * FROM users WHERE username=?",(username,)).fetchone()
+            if not r or not hmac.compare_digest(password_hash(pw,r['salt']),r['password_hash']):self.sendj({"error":"اسم المستخدم أو كلمة المرور غير صحيحة."},401);return
+            token=secrets.token_urlsafe(32);CHAT_SESSIONS[token]=r['id'];self.sendj({"user":{"id":r['id'],"username":r['username'],"display_name":r['display_name']}},headers={"Set-Cookie":f"mimchat={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"});return
+        self.send_error(404)
+    def log_message(self,fmt,*args):print("[Mim VIP]",fmt%args)
+
+if __name__=="__main__":
+    init_db()
+    print("Mim VIP running at http://127.0.0.1:8765")
+    with socketserver.ThreadingTCPServer((HOST,PORT),Handler) as srv:srv.serve_forever()
